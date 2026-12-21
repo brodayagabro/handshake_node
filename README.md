@@ -2,6 +2,50 @@
 
 Один принятый запрос `handshake` запускает один цикл Stage 3 с возвратом в исходную позу. Цель фиксирована в [stage3/run.py](stage3/run.py) как `DEFAULT_TARGET = (0.446, -0.048, 0.089)`. Это центр ладони виртуального партнёра относительно таза G1, в метрах по осям вперёд, влево и вверх. Камера и CV не нужны. Модель определяет контакт по геометрии MuJoCo. Наличие человека и физический контакт с ним она не проверяет.
 
+## Автономный запуск G1 без LocoTracker
+
+Параметр `standalone:=true` выбирается при запуске сервера. По умолчанию он выключен. Без трекера никто не проверяет завершение ходьбы и поворота ногами. Перед запуском убедитесь, что G1 устойчив и неподвижен, другие контроллеры движения остановлены, рядом есть страховка, свободная зона и независимая аварийная остановка. Сервер не опрашивает пульт.
+
+Сервер на keks и клиент на ПК используют **домен ROS 2 `42`** и Cyclone DDS. Unitree SDK работает с приводами в **домене DDS `0`**, заданном в [stage3/run.py](stage3/run.py). Такое разделение позволяет избежать повторного создания домена `0`, когда ROS 2 и SDK используют одну библиотеку Cyclone DDS.
+
+### Сервер на роботе keks
+
+После смены домена остановите прежний сервер через Ctrl+C и дождитесь завершения процесса. В терминале робота выполните команды ниже. Для проверки в MuJoCo задайте `dry_run:=true`.
+
+```bash
+cd ~/deploy/handshake_node
+source env.sh
+export ROS_DOMAIN_ID=42
+export ROS_LOCALHOST_ONLY=0
+export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
+ros2 run handshake_node arm_control --ros-args -p standalone:=true -p dry_run:=false
+```
+
+### Клиент на ПК
+
+В терминале WSL укажите путь к своей копии проекта. Если запускаете клиент на самом роботе, используйте `cd ~/deploy/handshake_node`. Выполните блок в каждом новом терминале клиента.
+
+```bash
+cd ~/g1/handshake_node
+source env.sh
+export ROS_DOMAIN_ID=42
+export ROS_LOCALHOST_ONLY=0
+export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
+ros2 action info /arm_control/execute_motion
+ros2 param get /handshake_node dry_run
+```
+
+Проверьте, что виден ровно один сервер `/handshake_node`. Команды выше не запускают движение. **При `dry_run=false` следующая команда запускает реальное движение G1.**
+
+```bash
+RID="handshake-$(date +%s)"
+ros2 action send_goal /arm_control/execute_motion g1_interfaces/action/ExecuteMotion \
+  "{motion_name: handshake, reservation_id: '$RID'}" --feedback
+```
+
+Один запрос заменяет Enter из `g1_stage3_enter`. Поле `reservation_id` остаётся непустым для совместимости с клиентом. В автономном режиме это метка запроса. Вызовов захвата и освобождения резерва нет. Сервер проверяет, доступен ли сервис трекера. Если при `dry_run=false` обнаружен активный `ReserveArm` или `mock_tracker`, автономное движение отклоняется. Проверки LowState и чужих команд в `rt/arm_sdk` работают в обоих режимах.
+
+
 ## Развёртывание
 
 Инструкция рассчитана на **Ubuntu 22.04 x86_64, Bash, ROS 2 Humble и Python 3.10**. Подходит для WSL 2. В примерах проект лежит в `~/handshake_node`. Если вы уже работаете из другой папки, используйте её путь. Для готовой установки переходите к [запуску без робота](#проверка-без-робота).
@@ -48,7 +92,7 @@ sudo apt update
 sudo apt install git build-essential cmake python3-dev python3-venv python3-setuptools libgl1 \
   ros-humble-ros-base ros-dev-tools python3-colcon-common-extensions \
   ros-humble-ament-cmake ros-humble-rosidl-default-generators \
-  ros-humble-sensor-msgs ros-humble-std-srvs
+  ros-humble-sensor-msgs ros-humble-std-srvs ros-humble-rmw-cyclonedds-cpp
 source /opt/ros/humble/setup.bash
 echo "$ROS_DISTRO"
 ```
@@ -97,7 +141,7 @@ ros2 pkg executables handshake_node
 
 ## Проверка без робота
 
-Запустите сервер в первом терминале.
+Для локальной симуляции используйте два терминала на одной машине и домен `89`, как в [test/run.sh](test/run.sh). Запустите сервер в первом терминале.
 
 ```bash
 cd ~/handshake_node
@@ -120,44 +164,18 @@ ros2 action send_goal /arm_control/execute_motion g1_interfaces/action/ExecuteMo
 
 Ctrl+C в клиенте запрашивает отмену. В фазе `ramp` контроллер плавно уменьшает вес. Во время подхода или удержания он сначала возвращает руку. Уже начавшийся возврат продолжается. Результат `CANCELED` приходит после завершения цикла. Ctrl+C в терминале сервера запускает штатное завершение ноды.
 
-## Автономный запуск G1 без LocoTracker
-
-Параметр `standalone:=true` выбирается при запуске сервера. По умолчанию он выключен. Без трекера никто не проверяет завершение ходьбы и поворота ногами. Перед запуском убедитесь, что G1 устойчив и неподвижен, другие контроллеры движения остановлены, рядом есть страховка, свободная зона и независимая аварийная остановка. Сервер не опрашивает пульт.
-
-Остановите прежний сервер через Ctrl+C и дождитесь завершения процесса. Для двух терминалов в одной WSL можно ограничить ROS локальной машиной. В обоих терминалах выполните одинаковые команды.
-
-```bash
-cd ~/handshake_node
-source env.sh
-export ROS_DOMAIN_ID=0 ROS_LOCALHOST_ONLY=1
-```
-
-В первом терминале запустите сервер. Для проверки в MuJoCo можно сначала задать `dry_run:=true`.
-
-```bash
-ros2 run handshake_node arm_control --ros-args -p standalone:=true -p dry_run:=false
-```
-
-Дождитесь `Ready: dry_run=False, standalone=True`. Сервер ждёт цель. Следующая команда во втором терминале запускает реальное движение при выключенном `dry_run`.
-
-```bash
-RID="handshake-$(date +%s)"
-ros2 action send_goal /arm_control/execute_motion g1_interfaces/action/ExecuteMotion \
-  "{motion_name: handshake, reservation_id: '$RID'}" --feedback
-```
-
-Один запрос заменяет Enter из `g1_stage3_enter`. Поле `reservation_id` остаётся непустым для совместимости с клиентом. В автономном режиме это метка запроса. Вызовов захвата и освобождения резерва нет. Сервер проверяет, доступен ли сервис трекера. Если при `dry_run=false` обнаружен активный `ReserveArm` или `mock_tracker`, автономное движение отклоняется. Проверки LowState и чужих команд в `rt/arm_sdk` работают в обоих режимах.
-
 ## Дополнительные настройки
 
-[env.sh](env.sh) подключает ROS Humble и локальную сборку. Скрипт не запускает движение. Переменные ниже задаются до `source env.sh`.
+[env.sh](env.sh) подключает ROS Humble и локальную сборку. Скрипт не запускает движение. Пути к библиотекам и рабочим каталогам задайте до `source env.sh`. Настройки ROS задайте до запуска сервера и клиента.
 
 | Переменная | Когда задавать |
 |---|---|
 | `HANDSHAKE_PYTHON` | Чтобы выбрать другой интерпретатор сервера. По умолчанию сначала проверяется `.venv/bin/python`, затем `~/miniconda3/envs/g1_arm_control/bin/python`, затем `/usr/bin/python3`. После смены окружения выполните `unset HANDSHAKE_PYTHON` и снова `source env.sh` |
 | `NEUROHUMANOID_WS` | Если нужен уже собранный внешний workspace. Например, `export NEUROHUMANOID_WS="$HOME/neurohumanoid_ROS"`. Его пакеты получат приоритет. Проверьте `ros2 pkg prefix g1_interfaces` и совпадение типов с клиентом |
 | `CYCLONEDDS_HOME` | Путь к отдельной установке Cyclone DDS с `include/` и `lib/`. Сохраняется поддержка старого расположения `../cyclonedds/install` |
-| `ROS_DOMAIN_ID`, `ROS_LOCALHOST_ONLY` | Сервер и клиент должны видеть друг друга. Для двух терминалов в одной Ubuntu подходят значения из примеров. Для разных машин используйте общий домен и `ROS_LOCALHOST_ONLY=0` на обеих. Перезапустите ноды после изменения переменных |
+| `ROS_DOMAIN_ID` | `42` на роботе и ПК, включая подключённые MainLogic и LocoTracker. Для локальных тестов используйте `89`. Домен Unitree SDK остаётся `0` |
+| `ROS_LOCALHOST_ONLY` | `0` на обеих машинах для связи по сети. Для локальных тестов на одной машине используйте `1` |
+| `RMW_IMPLEMENTATION` | Для связи ПК с keks задайте `rmw_cyclonedds_cpp` на обеих сторонах. После изменения перезапустите ноды. Если CLI использует прежний RMW, в выбранном домене выполните `ros2 daemon stop`, затем `ros2 daemon start` |
 
 ### Cyclone DDS и ARM64
 
@@ -181,7 +199,8 @@ cmake --build ../cyclonedds/build --target install --parallel 2
 | `Unable to locate package ros-humble-ros-base` | Репозиторий ROS 2 для Ubuntu 22.04 подключён и выполнен `sudo apt update` |
 | `No module named g1_interfaces` | Выполните `./build.sh` из корня и `source env.sh` в текущем терминале. Сборка только `handshake_node` пропускает вложенный пакет интерфейсов |
 | `No module named rclpy` или `torch` | После `source env.sh` проверьте `"$HANDSHAKE_PYTHON" -c 'import rclpy, torch'`. Интерпретатор должен быть Python 3.10 |
-| `Waiting for an action server` | Дождитесь `Ready`, сравните домены и проверьте `ros2 action info /arm_control/execute_motion`. Должен быть один сервер |
+| `Waiting for an action server` | Дождитесь `Ready`. Для связи с keks проверьте `ROS_DOMAIN_ID=42` и `ROS_LOCALHOST_ONLY=0` на обеих машинах. Команда `ros2 action info /arm_control/execute_motion` должна показать один сервер |
+| `[ChannelFactory] create domain error` | Проверьте, что сервер перезапущен с `ROS_DOMAIN_ID=42`, а Unitree SDK использует домен `0`. Проверьте наличие интерфейса `eth0` на G1 командой `ip -br -4 addr show eth0` |
 | `ReserveArm service unavailable` | Цель дошла до сервера. Для работы без трекера выберите `standalone:=true` при запуске сервера. Для совместной работы проверьте, что трекер предоставляет `/loco/reserve_arm` |
 | `Нет данных rt/lowstate на eth0` | Проверьте интерфейс `eth0` и связь с G1. Прекратите повторные запросы движения до восстановления телеметрии |
 
@@ -191,5 +210,5 @@ cmake --build ../cyclonedds/build --target install --parallel 2
 - Принимается только `motion_name=handshake` с непустым `reservation_id`. Параллельная цель отклоняется. При `standalone=false` все идентификаторы кроме специального тестового требуют подтверждения `/loco/reserve_arm` с тем же ID, включая режим с тестовым трекером. Ожидание ответа ограничено 4 с.
 - В режиме с трекером резерв принадлежит вызывающей стороне. Она запрашивает его до action и снимает через `ReserveArm(acquire=false)` с тем же ID после подтверждения окончания. При прямом вызове с обычным ID сервер тоже может получить резерв. Снять его должен клиент. При `unconfirmed` проверьте состояние робота и резерва до повторной команды.
 - `dry_run` по умолчанию включён и задаётся только при запуске. Режим `dry_run=false` управляет G1. При `standalone=false` ему требуется настоящий трекер. Идентификатор `simulation` в нём запрещён. Не запускайте с MockTracker, другим владельцем Arm SDK или параллельным интерактивным контроллером. Нужны страховка, свободная зона и независимая аварийная остановка. Сервер не опрашивает пульт.
-- В режиме G1 сохранены интерфейс `eth0`, домен Unitree DDS 0, чтение `rt/lowstate`, контроль стороннего писателя и команды `rt/arm_sdk` для рук и пояса с периодом 20 мс. Параметр ROS_DOMAIN_ID из примера изолирует только ROS. Статус `completed` означает, что цикл завершился и отправлен нулевой вес. Это не подтверждает физическую остановку от прошивки.
+- В режиме G1 сохранены интерфейс `eth0`, домен Unitree DDS 0, чтение `rt/lowstate`, контроль стороннего писателя и команды `rt/arm_sdk` для рук и пояса с периодом 20 мс. Параметр `ROS_DOMAIN_ID` меняет только домен ROS 2. Статус `completed` означает, что цикл завершился и отправлен нулевой вес. Это не подтверждает физическую остановку от прошивки.
 - Существующий MainLogic маршрутизирует только `wave_hand`. Для интеграции потребуется добавить маршрут `handshake`, обработать `completed` и увеличить таймаут ожидания результата с 15 с, например до 30 с. Полный цикл при позднем контакте занимает около 19,5 с плюс подготовка. Этот проект не меняет MainLogic.
