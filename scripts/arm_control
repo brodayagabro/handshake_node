@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -eu
+prefix=$(cd "$(dirname "$0")/../.." && pwd)
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONNOUSERSITE=1
+if [[ -n ${CYCLONEDDS_HOME:-} ]]; then
+    export LD_LIBRARY_PATH="$CYCLONEDDS_HOME/lib:${LD_LIBRARY_PATH:-}"
+fi
+exec "${HANDSHAKE_PYTHON:-python3}" -Bu "$prefix/share/handshake_node/stage3/handshake_node.py" "$@"
