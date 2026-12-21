@@ -12,7 +12,6 @@
   <exec_depend>rcl_interfaces</exec_depend>
   <exec_depend>g1_interfaces</exec_depend>
   <exec_depend>python3-numpy</exec_depend>
-  <test_depend>g1_control</test_depend>
   <test_depend>std_srvs</test_depend>
   <test_depend>action_msgs</test_depend>
   <test_depend>ament_index_python</test_depend>

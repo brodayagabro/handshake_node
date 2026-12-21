@@ -1,19 +1,7 @@
-# handshake_node — Ubuntu 22.04, Python 3.10, ROS 2 Humble.
-# Установка в окружение, которое использует scripts/arm_control
-#   source env.sh
-#   "${HANDSHAKE_PYTHON:-python3}" -m pip install -r requirements.txt
-#
-# Системные зависимости и пакеты ROS 2 устанавливаются отдельно.
-#   Для сборки нужны colcon, ament_python и setuptools.
-#   Для запуска нужны rclpy, rcl_interfaces и собранный пакет g1_interfaces
-#   из neurohumanoid_ROS с ExecuteMotion и ReserveArm, включая standalone.
-#   Для Cyclone DDS проверена нативная библиотека libddsc 0.10.5.
-#   Если env.sh не нашёл ../cyclonedds/install, задайте CYCLONEDDS_HOME
-#   до установки Python-пакета cyclonedds.
-#   Для test/ros_smoke.py также нужны g1_control, std_srvs, action_msgs
-#   и ament_index_python. Unitree SDK2 Python уже есть в stage3/unitree_sdk2py.
-
-# Прямые зависимости для обоих режимов, проверены в окружении g1_arm_control.
+# Python 3.10, Ubuntu 22.04. Подготовка ROS 2 Humble и venv описана в README.md.
+# Для x86_64 сначала установите CPU-сборку torch по инструкции, затем этот файл.
+# Пакет ROS g1_interfaces собирает ./build.sh из vendor/g1_interfaces.
+# Unitree SDK2 Python уже есть в stage3/unitree_sdk2py.
 numpy==1.26.4
 torch==2.2.2
 mujoco==3.3.7

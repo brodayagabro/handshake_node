@@ -2,12 +2,105 @@
 
 Один принятый запрос `handshake` запускает один цикл Stage 3 с возвратом в исходную позу. Цель фиксирована в [stage3/run.py](stage3/run.py) как `DEFAULT_TARGET = (0.446, -0.048, 0.089)`. Это центр ладони виртуального партнёра относительно таза G1, в метрах по осям вперёд, влево и вверх. Камера и CV не нужны. Модель определяет контакт по геометрии MuJoCo. Наличие человека и физический контакт с ним она не проверяет.
 
-## Проверка без робота
+## Развёртывание
 
-В WSL Ubuntu 22.04 уже собран пакет ROS 2 Humble. Запустите сервер в первом терминале.
+Инструкция рассчитана на **Ubuntu 22.04 x86_64, Bash, ROS 2 Humble и Python 3.10**. Подходит для WSL 2. В примерах проект лежит в `~/handshake_node`. Если вы уже работаете из другой папки, используйте её путь. Для готовой установки переходите к [запуску без робота](#проверка-без-робота).
+
+| Что нужно | Откуда берётся |
+|---|---|
+| ROS 2, `ros2`, `rclpy`, `colcon` | Системные пакеты Ubuntu и ROS. Сборка и CLI используют системный Python |
+| PyTorch CPU, MuJoCo, Gymnasium, NumPy, Python-библиотека Cyclone DDS | [requirements.txt](requirements.txt) и окружение `.venv` для сервера |
+| Типы `ExecuteMotion` и `ReserveArm` | [vendor/g1_interfaces](vendor/g1_interfaces). Скрипт [build.sh](build.sh) генерирует их при сборке |
+| Модель Stage 3, сцены, сетки и Unitree SDK2 Python | Уже в [stage3](stage3), включая библиотеки CRC для x86_64 и aarch64 |
+| Тестовый трекер | [test/mock_tracker.py](test/mock_tracker.py). Используется только в тестах |
+
+Для сборки, тестов и автономного режима хватает этого репозитория. Подключать `neurohumanoid_ROS` отдельно не требуется. Настоящий LocoTracker нужен только для совместного управления с трекером.
+
+### 1. Установите системные пакеты
+
+На свежей Ubuntu 22.04 установите обновления системы, включая `systemd` и `udev`, и используйте локаль UTF-8. Это рекомендации из [инструкции ROS 2 Humble для Ubuntu](https://docs.ros.org/en/humble/Installation/Ubuntu-Install-Debs.html). Если ROS 2 уже установлен из deb-пакетов, пропустите подключение репозитория.
+
+<details>
+<summary>Подключение репозитория ROS 2 на чистой Ubuntu 22.04 (Jammy)</summary>
+
+Версия и контрольная сумма пакета взяты из [релиза ros2-apt-source 1.3.0](https://github.com/ros-infrastructure/ros-apt-source/releases/tag/1.3.0).
 
 ```bash
-cd ~/g1/handshake_node
+sudo apt update
+sudo apt install curl software-properties-common
+sudo add-apt-repository universe
+(
+  set -e
+  cd "$(mktemp -d)"
+  curl -fsSL -o ros2-apt-source.deb \
+    https://github.com/ros-infrastructure/ros-apt-source/releases/download/1.3.0/ros2-apt-source_1.3.0.jammy_all.deb
+  echo '110b9a462d55252decb8b7c816f61c2ba0d9890ce5fb93ac504e97cae5860d76  ros2-apt-source.deb' | sha256sum -c -
+  sudo dpkg -i ros2-apt-source.deb
+)
+```
+
+</details>
+
+Установите инструменты сборки, базовый набор ROS и генераторы интерфейсов.
+
+```bash
+sudo apt update
+sudo apt install git build-essential cmake python3-dev python3-venv python3-setuptools libgl1 \
+  ros-humble-ros-base ros-dev-tools python3-colcon-common-extensions \
+  ros-humble-ament-cmake ros-humble-rosidl-default-generators \
+  ros-humble-sensor-msgs ros-humble-std-srvs
+source /opt/ros/humble/setup.bash
+echo "$ROS_DISTRO"
+```
+
+Ожидается `humble`. В WSL выполняйте все команды в Ubuntu. Для первой проверки камера, G1, CUDA и графический интерфейс не нужны.
+
+### 2. Подготовьте Python для сервера
+
+Если каталог проекта уже есть, пропустите распаковку. Для новой установки выберите один вариант.
+
+- Из архива с текущей версией проекта выполните `tar -xzf handshake_node-deploy.tar.gz -C ~` в папке с архивом. Папка `~/handshake_node` должна быть свободна.
+- Из Git выполните `git clone https://github.com/brodayagabro/handshake_node.git ~/handshake_node` для версии, содержащей `build.sh` и `vendor/g1_interfaces/`.
+
+В чистом терминале Bash выполните следующие команды. Виртуальное окружение активировать не нужно. Если машина использует ARM64, сначала прочитайте [раздел про Cyclone DDS](#cyclone-dds-и-arm64).
+
+```bash
+cd ~/handshake_node
+/usr/bin/python3 -m venv .venv
+.venv/bin/python -m pip install --upgrade pip
+.venv/bin/python -m pip install --no-deps torch==2.2.2 --index-url https://download.pytorch.org/whl/cpu
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m pip check
+```
+
+Команда с `--no-deps` загружает только [CPU-сборку PyTorch](https://pytorch.org/get-started/previous-versions/#v222). Затем `pip` устанавливает её зависимости и остальные библиотеки из PyPI. Дождитесь `No broken requirements found.`
+
+Если у вас уже есть подготовленный Python 3.10 с этими библиотеками, можно пропустить создание `.venv`. Перед `source env.sh` укажите путь к интерпретатору в `HANDSHAKE_PYTHON`.
+
+### 3. Соберите ROS-пакеты и проверьте установку
+
+```bash
+cd ~/handshake_node
+./build.sh
+source env.sh
+echo "$HANDSHAKE_PYTHON"
+ros2 pkg prefix g1_interfaces
+ros2 pkg executables handshake_node
+./test/run.sh
+```
+
+Сборка сначала генерирует `g1_interfaces`, затем устанавливает `handshake_node`. Ожидается `2 packages finished`. Для новой установки команды покажут путь к `.venv/bin/python`, каталог `install/g1_interfaces` и строку `handshake_node arm_control`.
+
+Тесты запускают MuJoCo и локальные ROS-клиенты в домене 89 с отдельными именами action и сервисов. Исполнитель команд G1 в модульных тестах подменён. В конце успешного прогона есть строка `OK: standalone, regular ID, no ReserveArm server`.
+
+**При следующем запуске** откройте нужный каталог и выполните `source env.sh` в каждом терминале. После изменения исходников или модели повторите `./build.sh`, затем `source env.sh` и перезапустите сервер. При переносе на другую машину заново создайте `.venv` и пересоберите пакеты. Каталоги `build/`, `install/`, `log/` и `.venv/` переносить не нужно.
+
+## Проверка без робота
+
+Запустите сервер в первом терминале.
+
+```bash
+cd ~/handshake_node
 source env.sh
 export ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=89
 ros2 run handshake_node arm_control --ros-args -p dry_run:=true
@@ -16,7 +109,7 @@ ros2 run handshake_node arm_control --ros-args -p dry_run:=true
 Во втором терминале отправьте цель.
 
 ```bash
-cd ~/g1/handshake_node
+cd ~/handshake_node
 source env.sh
 export ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=89
 ros2 action send_goal /arm_control/execute_motion g1_interfaces/action/ExecuteMotion \
@@ -34,7 +127,7 @@ Ctrl+C в клиенте запрашивает отмену. В фазе `ramp`
 Остановите прежний сервер через Ctrl+C и дождитесь завершения процесса. Для двух терминалов в одной WSL можно ограничить ROS локальной машиной. В обоих терминалах выполните одинаковые команды.
 
 ```bash
-cd ~/g1/handshake_node
+cd ~/handshake_node
 source env.sh
 export ROS_DOMAIN_ID=0 ROS_LOCALHOST_ONLY=1
 ```
@@ -55,23 +148,42 @@ ros2 action send_goal /arm_control/execute_motion g1_interfaces/action/ExecuteMo
 
 Один запрос заменяет Enter из `g1_stage3_enter`. Поле `reservation_id` остаётся непустым для совместимости с клиентом. В автономном режиме это метка запроса. Вызовов захвата и освобождения резерва нет. Сервер проверяет, доступен ли сервис трекера. Если при `dry_run=false` обнаружен активный `ReserveArm` или `mock_tracker`, автономное движение отклоняется. Проверки LowState и чужих команд в `rt/arm_sdk` работают в обоих режимах.
 
-## Сборка и тесты
+## Дополнительные настройки
 
-В проекте есть собственные копии модели, сред, сцен, сеток, SDK и алгоритма движения. Каталог `g1_stage3_enter` для сборки и запуска не нужен.
+[env.sh](env.sh) подключает ROS Humble и локальную сборку. Скрипт не запускает движение. Переменные ниже задаются до `source env.sh`.
 
-- Нужны ROS 2 Humble и собранный пакет `g1_interfaces` из `../neurohumanoid_ROS`. Для теста с MockTracker нужен также `g1_control`. Другой путь к workspace задаётся через `NEUROHUMANOID_WS`.
-- Скрипт `env.sh` подключает оба workspace и выбирает `~/miniconda3/envs/g1_arm_control/bin/python`, если он есть. Можно указать `HANDSHAKE_PYTHON` и `CYCLONEDDS_HOME` до вызова `source env.sh`. В этой WSL используется `../cyclonedds/install`.
-- Проверенное окружение — Python 3.10, NumPy 1.26.4, Gymnasium 0.29.1, MuJoCo 3.3.7, PyTorch 2.2.2, cyclonedds 0.10.2. Установленный сервер загружает файлы из `install`, поэтому после правок повторите сборку.
+| Переменная | Когда задавать |
+|---|---|
+| `HANDSHAKE_PYTHON` | Чтобы выбрать другой интерпретатор сервера. По умолчанию сначала проверяется `.venv/bin/python`, затем `~/miniconda3/envs/g1_arm_control/bin/python`, затем `/usr/bin/python3`. После смены окружения выполните `unset HANDSHAKE_PYTHON` и снова `source env.sh` |
+| `NEUROHUMANOID_WS` | Если нужен уже собранный внешний workspace. Например, `export NEUROHUMANOID_WS="$HOME/neurohumanoid_ROS"`. Его пакеты получат приоритет. Проверьте `ros2 pkg prefix g1_interfaces` и совпадение типов с клиентом |
+| `CYCLONEDDS_HOME` | Путь к отдельной установке Cyclone DDS с `include/` и `lib/`. Сохраняется поддержка старого расположения `../cyclonedds/install` |
+| `ROS_DOMAIN_ID`, `ROS_LOCALHOST_ONLY` | Сервер и клиент должны видеть друг друга. Для двух терминалов в одной Ubuntu подходят значения из примеров. Для разных машин используйте общий домен и `ROS_LOCALHOST_ONLY=0` на обеих. Перезапустите ноды после изменения переменных |
+
+### Cyclone DDS и ARM64
+
+На Linux x86_64 в проверенной конфигурации [готовый пакет cyclonedds 0.10.2](https://pypi.org/project/cyclonedds/0.10.2/) уже содержит нативную библиотеку. Если `pip` собирает пакет из исходников и пишет `Could not locate cyclonedds`, установите [Cyclone DDS 0.10.5](https://github.com/eclipse-cyclonedds/cyclonedds/tree/0.10.5) отдельно. Этот вариант пригодится на ARM64. На самом G1 он не проверялся.
 
 ```bash
-cd ~/g1/handshake_node
-source env.sh
-colcon build --packages-select handshake_node
-source env.sh
-./test/run.sh
+cd ~/handshake_node
+git clone --branch 0.10.5 --depth 1 https://github.com/eclipse-cyclonedds/cyclonedds.git ../cyclonedds
+export CYCLONEDDS_HOME="$(cd ../cyclonedds && pwd)/install"
+cmake -S ../cyclonedds -B ../cyclonedds/build \
+  -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$CYCLONEDDS_HOME"
+cmake --build ../cyclonedds/build --target install --parallel 2
 ```
 
-Перед тестами остановите пример выше. Тесты используют localhost и домен ROS 89. Они запускают отдельные экземпляры сервера в `dry_run` на изолированных именах action и сервисов, проверяют работу без трекера, отказ при занятости, отмену, повторную цель и остановку по сигналу. Исполнитель реального движения в тестах подменён.
+При наличии готовой установки задайте только `CYCLONEDDS_HOME`. На ARM64 в шаге 2 пропустите строку с `--index-url`, чтобы установить [PyTorch для aarch64](https://pypi.org/project/torch/2.2.2/) через `requirements.txt`. Сборка ROS остаётся прежней.
+
+### Если что-то пошло не так
+
+| Симптом | Что проверить |
+|---|---|
+| `Unable to locate package ros-humble-ros-base` | Репозиторий ROS 2 для Ubuntu 22.04 подключён и выполнен `sudo apt update` |
+| `No module named g1_interfaces` | Выполните `./build.sh` из корня и `source env.sh` в текущем терминале. Сборка только `handshake_node` пропускает вложенный пакет интерфейсов |
+| `No module named rclpy` или `torch` | После `source env.sh` проверьте `"$HANDSHAKE_PYTHON" -c 'import rclpy, torch'`. Интерпретатор должен быть Python 3.10 |
+| `Waiting for an action server` | Дождитесь `Ready`, сравните домены и проверьте `ros2 action info /arm_control/execute_motion`. Должен быть один сервер |
+| `ReserveArm service unavailable` | Цель дошла до сервера. Для работы без трекера выберите `standalone:=true` при запуске сервера. Для совместной работы проверьте, что трекер предоставляет `/loco/reserve_arm` |
+| `Нет данных rt/lowstate на eth0` | Проверьте интерфейс `eth0` и связь с G1. Прекратите повторные запросы движения до восстановления телеметрии |
 
 ## Контракт и подключение к neurohumanoid_ROS
 

@@ -4,7 +4,7 @@ from setuptools import setup
 # Keep Stage 3 and its local imports, models, scene paths and SDK together.
 data = [
     ('share/ament_index/resource_index/packages', ['resource/handshake_node']),
-    ('share/handshake_node', ['package.xml', 'README.md']),
+    ('share/handshake_node', ['package.xml', 'README.md', 'requirements.txt']),
 ]
 for folder in [Path('stage3'), *sorted(Path('stage3').rglob('*'))]:
     if not folder.is_dir() or '__pycache__' in folder.parts:

@@ -12,7 +12,7 @@ from rclpy.action import ActionClient
 from rclpy.executors import SingleThreadedExecutor
 from std_srvs.srv import SetBool
 
-from g1_control.nodes.mock_tracker_node import MockTrackerNode
+from mock_tracker import MockTrackerNode
 from g1_interfaces.action import ExecuteMotion
 from g1_interfaces.srv import ReserveArm
 
